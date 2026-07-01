@@ -1,0 +1,38 @@
+{
+  "name": "@kilsystem/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "lint": "eslint src --ext .ts,.tsx"
+  },
+  "dependencies": {
+    "@kilsystem/types": "workspace:*",
+    "@kilsystem/ui": "workspace:*",
+    "@kilsystem/sync": "workspace:*",
+    "@tanstack/react-query": "^5",
+    "react": "^18",
+    "react-dom": "^18",
+    "react-router-dom": "^6",
+    "react-hook-form": "^7",
+    "zod": "^3",
+    "@hookform/resolvers": "^3",
+    "date-fns": "^3",
+    "recharts": "^2",
+    "lucide-react": "^0.400.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18",
+    "@types/react-dom": "^18",
+    "@vitejs/plugin-react": "^4",
+    "autoprefixer": "^10",
+    "postcss": "^8",
+    "tailwindcss": "^3",
+    "typescript": "^5",
+    "vite": "^5",
+    "vite-plugin-pwa": "^0.19"
+  }
+}

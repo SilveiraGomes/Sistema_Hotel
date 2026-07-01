@@ -1,0 +1,6 @@
+# Este directório contém a chave privada Ed25519 (private.key)
+# NUNCA commitar private.key — está no .gitignore
+# Gerar com:
+#   openssl genpkey -algorithm Ed25519 -out private.key
+#   openssl pkey -in private.key -pubout -out public.key
+# Copiar public.key para packages/license/public.key

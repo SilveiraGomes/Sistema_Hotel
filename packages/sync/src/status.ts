@@ -1,0 +1,5 @@
+export { SyncSender } from './sender.js'
+export type { SyncQueueStore } from './queue.js'
+export { InMemoryQueue } from './queue.js'
+export { resolveConflict } from './conflict.js'
+export type { ConflictContext, ConflictResolution } from './conflict.js'

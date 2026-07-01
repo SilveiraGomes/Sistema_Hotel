@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "skipLibCheck": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "paths": {
+      "@kilsystem/types": ["../../packages/types/src/index.ts"],
+      "@kilsystem/license": ["../../packages/license/src/index.ts"],
+      "@kilsystem/sync": ["../../packages/sync/src/index.ts"],
+      "@kilsystem/ui": ["../../packages/ui/src/index.ts"]
+    }
+  }
+}

@@ -1,0 +1,36 @@
+version: '3.9'
+# Usado em cada hotel/restaurante cliente — apenas a API local (SQLite) + Redis
+# Não inclui PostgreSQL central (que fica no VPS)
+
+services:
+  api-local:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: file:/data/kilsystem.db
+      DATABASE_PROVIDER: sqlite
+      REDIS_URL: redis://redis-local:6379
+      JWT_SECRET: ${JWT_SECRET}
+      API_PORT: 3000
+      ESTABELECIMENTO_ID: ${ESTABELECIMENTO_ID}
+      CLIENTE_ID: ${CLIENTE_ID}
+      LICENSE_API_URL: ${LICENSE_API_URL:-https://kilsystemangola.com}
+      NODE_ENV: production
+    ports:
+      - '3000:3000'
+    volumes:
+      - sqlite_data:/data
+    depends_on:
+      - redis-local
+
+  redis-local:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_local_data:/data
+
+volumes:
+  sqlite_data:
+  redis_local_data:

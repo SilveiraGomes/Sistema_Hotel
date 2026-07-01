@@ -1,0 +1,1477 @@
+// =============================================================
+// KilSystem — schema.prisma  (produto distribuível)
+// Provider : PostgreSQL (servidor central VPS)
+// Para SQLite local: usar schema.sqlite.prisma
+// Executar  : prisma migrate dev --name init
+//
+// Hierarquia: KilSystem (fabricante)
+//             └── Cliente (hotel/restaurante que comprou a licença)
+//                  └── Estabelecimento (unidade física — 1 licença por máquina)
+// =============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================
+// ENUMS
+// =============================================================
+
+enum PerfilUtilizador {
+  proprietario
+  administrador
+  gerente
+  adm_hotel
+  adm_restaurante
+  recepcao
+  caixa
+  garcom
+  cozinheiro
+  camareira
+  manutencao
+  estoquista
+}
+
+enum EstadoQuarto {
+  disponivel
+  ocupado
+  reservado
+  manutencao
+  limpeza
+  bloqueado
+}
+
+enum TipoDocumento {
+  BI
+  passaporte
+  carta_conducao
+  outro
+}
+
+enum EstadoReserva {
+  pendente
+  confirmada
+  checkin
+  checkout
+  cancelada
+  no_show
+}
+
+enum TipoPedido {
+  mesa
+  balcao
+  takeaway
+  delivery
+  quarto
+}
+
+enum EstadoPedido {
+  pendente
+  em_preparacao
+  pronto
+  entregue
+  cancelado
+}
+
+enum EstadoMesa {
+  livre
+  ocupada
+  reservada
+  fechando
+}
+
+enum MetodoPagamento {
+  dinheiro
+  multicaixa
+  tpa
+  transferencia
+  credito_conta
+  voucher
+  moeda_estrangeira
+}
+
+enum TipoDocumentoFiscal {
+  factura
+  recibo
+  factura_recibo
+  nota_debito
+  nota_credito
+  proforma
+  comanda
+}
+
+enum EstadoFatura {
+  rascunho
+  emitida
+  paga
+  cancelada
+  anulada
+}
+
+enum TipoMovimentoStock {
+  entrada
+  saida
+  ajuste
+  transferencia
+  inventario
+}
+
+enum EstadoOrdemCompra {
+  rascunho
+  enviada
+  confirmada
+  recebida_parcial
+  recebida_total
+  cancelada
+}
+
+enum EstadoTarefaHousekeeping {
+  pendente
+  em_curso
+  concluida
+  verificada
+  rejeitada
+}
+
+enum EstadoOrdemManutencao {
+  pendente
+  em_curso
+  aguardando_peca
+  concluida
+  cancelada
+}
+
+enum EstadoLavandaria {
+  recolhida
+  em_lavagem
+  pronta
+  devolvida
+  cancelada
+}
+
+enum EstadoDespesa {
+  pendente
+  pago
+  vencido
+  cancelado
+}
+
+enum TipoContaBancaria {
+  corrente
+  poupanca
+  caixa_fisica
+  multicaixa
+}
+
+enum TipoContaPlano {
+  receita
+  despesa
+  ativo
+  passivo
+  patrimonio
+}
+
+enum NaturezaConta {
+  operacional
+  financeira
+  extraordinaria
+}
+
+enum TipoNotificacao {
+  whatsapp
+  sms
+  email
+}
+
+enum EstadoNotificacao {
+  pendente
+  enviada
+  falhou
+  cancelada
+}
+
+enum TipoEventoSync {
+  insert
+  update
+  delete
+}
+
+// =============================================================
+// CLIENTES — o hotel / restaurante que compra a licença
+// (entidade de topo; 1 cliente pode ter N estabelecimentos)
+// =============================================================
+
+model Cliente {
+  id                String   @id @default(uuid())
+  nome_comercial    String   @db.VarChar(200)        // razão social: "Hotel Panorama Lda"
+  nome_fantasia     String?  @db.VarChar(200)         // nome exibido na UI e facturas
+  nif               String?  @db.VarChar(30)
+  email             String   @db.VarChar(200)
+  telefone          String?  @db.VarChar(30)
+  morada            String?  @db.Text
+  logo_url          String?  @db.Text                 // white-label: logótipo do cliente
+  cor_primaria      String   @db.VarChar(10) @default("#1a1a1a")
+  cor_secundaria    String   @db.VarChar(10) @default("#534AB7")
+  rodape_facturas   String?  @db.Text                 // texto legal nas facturas emitidas
+  ativo             Boolean  @default(true)
+  criado_em         DateTime @default(now())
+  atualizado_em     DateTime @updatedAt
+
+  estabelecimentos  Estabelecimento[]
+  configuracao      ConfiguracaoSistema?
+
+  @@map("clientes")
+}
+
+// =============================================================
+// CONFIGURAÇÕES DO SISTEMA — white-label por cliente
+// =============================================================
+
+model ConfiguracaoSistema {
+  id               String   @id @default(uuid())
+  cliente_id       String   @unique
+  nome_sistema     String   @db.VarChar(100)          // nome exibido no topo da UI
+  logo_url         String?  @db.Text
+  favicon_url      String?  @db.Text
+  cor_primaria     String   @db.VarChar(10) @default("#1a1a1a")
+  cor_secundaria   String   @db.VarChar(10) @default("#534AB7")
+  moeda_padrao     String   @db.VarChar(10) @default("AOA")
+  fuso_horario     String   @db.VarChar(50)  @default("Africa/Luanda")
+  formato_data     String   @db.VarChar(20)  @default("DD/MM/YYYY")
+  rodape_facturas  String?  @db.Text
+  email_suporte    String?  @db.VarChar(200)
+  telefone_suporte String?  @db.VarChar(30)
+  atualizado_em    DateTime @updatedAt
+
+  cliente          Cliente  @relation(fields: [cliente_id], references: [id])
+
+  @@map("configuracoes_sistema")
+}
+
+// =============================================================
+// LICENÇAS LOCAL — estado da licença em cada instalação Electron
+// (1 registo por estabelecimento; sincronizado do doc Ed25519)
+// =============================================================
+
+model LicencaLocal {
+  id                    String   @id @default(uuid())
+  estabelecimento_id    String   @unique
+  chave_hash            String   @db.VarChar(100)     // hash da chave de activação
+  plano                 String   @db.VarChar(20)       // demo | 1ano | 2anos | 3anos
+  estado                String   @db.VarChar(30)       // ver 9 estados no licenciamento-design.md
+  maquina_hash          String   @db.VarChar(100)      // SHA-256(motherboard+cpu+mac+windows_id)
+  data_ativacao         DateTime
+  data_expiracao        DateTime
+  ultima_validacao      DateTime?
+  proxima_validacao     DateTime?
+  dias_offline          Int      @default(0)           // contador desde última validação online
+  ultima_data_confiavel DateTime?                      // para detectar clock_tampered
+  documento_json        String   @db.Text              // documento Ed25519 signed (JSON)
+  atualizado_em         DateTime @updatedAt
+
+  estabelecimento       Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+
+  @@map("licencas_local")
+}
+
+// =============================================================
+// ESTABELECIMENTOS
+// Suporta múltiplas unidades — 1 licença por máquina servidora
+// =============================================================
+
+model Estabelecimento {
+  id                  String   @id @default(uuid())
+  cliente_id          String                           // qual cliente é o proprietário
+  nome                String   @db.VarChar(200)
+  cidade              String   @db.VarChar(100)
+  provincia           String   @db.VarChar(100)
+  morada              String?  @db.Text
+  telefone            String?  @db.VarChar(30)
+  email               String?  @db.VarChar(200)
+  nif                 String?  @db.VarChar(20)
+  categoria           String?  @db.VarChar(50)
+  num_quartos         Int      @default(0)
+  cap_restaurante     Int      @default(0)
+  moeda_base          String   @db.VarChar(10) @default("AOA")
+  logo_url            String?  @db.Text
+  ativo               Boolean  @default(true)
+  criado_em           DateTime @default(now())
+  atualizado_em       DateTime @updatedAt
+
+  cliente              Cliente          @relation(fields: [cliente_id], references: [id])
+  licenca              LicencaLocal?
+  utilizadores         Utilizador[]
+  quartos              Quarto[]
+  tipos_quarto         TipoQuarto[]
+  reservas             Reserva[]
+  hospedes             Hospede[]
+  mesas                Mesa[]
+  cardapio_categorias  CardapioCategoria[]
+  cardapio_itens       CardapioItem[]
+  pedidos              Pedido[]
+  fornecedores         Fornecedor[]
+  produtos_stock       ProdutoStock[]
+  funcionarios         Funcionario[]
+  cargos               Cargo[]
+  departamentos        Departamento[]
+  caixas               Caixa[]
+  lavandaria_pedidos   LavandariaPedido[]
+  tarefas_housekeeping TarefaHousekeeping[]
+  ordens_manutencao    OrdemManutencao[]
+  fin_plano_contas     FinanceiroPlanoConta[]
+  fin_centros_custo    FinanceiroCentroCusto[]
+  fin_contas_bancarias FinanceiroContaBancaria[]
+  fin_despesas         FinanceiroDespesa[]
+  fin_outras_receitas  FinanceiroOutraReceita[]
+  fin_orcamentos       FinanceiroOrcamento[]
+  fin_transferencias   FinanceiroTransferencia[]
+  notificacoes         NotificacaoLog[]
+  sync_queue           SyncQueue[]
+  audit_logs           AuditLog[]
+
+  @@map("estabelecimentos")
+}
+
+// =============================================================
+// AUTH & UTILIZADORES
+// =============================================================
+
+model Utilizador {
+  id                     String           @id @default(uuid())
+  estabelecimento_id     String
+  nome                   String           @db.VarChar(200)
+  email                  String?          @db.VarChar(200)
+  username               String           @db.VarChar(100)
+  password_hash          String?          @db.Text
+  pin_hash               String?          @db.VarChar(100)  // PIN 4 dígitos — POS
+  perfil                 PerfilUtilizador
+  ver_precos             Boolean          @default(true)    // false para garcom
+  ativo                  Boolean          @default(true)
+  ultimo_login           DateTime?
+  foto_url               String?          @db.Text
+  criado_em              DateTime         @default(now())
+  atualizado_em          DateTime         @updatedAt
+
+  estabelecimento        Estabelecimento  @relation(fields: [estabelecimento_id], references: [id])
+  sessoes                Sessao[]
+  reservas_criadas       Reserva[]        @relation("ReservaCriadaPor")
+  checkins_feitos        CheckIn[]        @relation("CheckInPor")
+  checkouts_feitos       CheckOut[]       @relation("CheckOutPor")
+  pedidos_criados        Pedido[]
+  facturas_hotel         FacturaHotel[]
+  facturas_restaurante   FacturaRestaurante[]
+  tarefas_atribuidas     TarefaHousekeeping[] @relation("TarefaAtribuida")
+  tarefas_verificadas    TarefaHousekeeping[] @relation("TarefaVerificada")
+  ordens_atribuidas      OrdemManutencao[]
+  despesas_criadas       FinanceiroDespesa[]  @relation("DespesaCriadaPor")
+  despesas_aprovadas     FinanceiroDespesa[]  @relation("DespesaAprovadaPor")
+  transferencias         FinanceiroTransferencia[]
+  registos_ponto         RegistoPonto[]
+  adiantamentos_aprovados Adiantamento[]
+  audit_logs             AuditLog[]
+
+  @@unique([estabelecimento_id, username])
+  @@map("utilizadores")
+}
+
+model Sessao {
+  id            String     @id @default(uuid())
+  utilizador_id String
+  token_hash    String     @db.Text
+  ip            String?    @db.VarChar(50)
+  user_agent    String?    @db.Text
+  expira_em     DateTime
+  criado_em     DateTime   @default(now())
+
+  utilizador    Utilizador @relation(fields: [utilizador_id], references: [id], onDelete: Cascade)
+
+  @@index([token_hash])
+  @@map("sessoes")
+}
+
+// =============================================================
+// HOTEL — QUARTOS
+// =============================================================
+
+model TipoQuarto {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  nome                String   @db.VarChar(100)   // Single, Double, Suite…
+  descricao           String?  @db.Text
+  capacidade_adultos  Int      @default(2)
+  capacidade_criancas Int      @default(0)
+  preco_base          Decimal  @db.Decimal(12, 2)
+  taxa_iva            Decimal  @db.Decimal(4, 2)  @default(5.00)
+  ativo               Boolean  @default(true)
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  quartos             Quarto[]
+
+  @@map("tipos_quarto")
+}
+
+model Quarto {
+  id                  String       @id @default(uuid())
+  estabelecimento_id  String
+  tipo_quarto_id      String
+  numero              String       @db.VarChar(20)
+  andar               Int?
+  descricao           String?      @db.Text
+  estado              EstadoQuarto @default(disponivel)
+  foto_pos_url        String?      @db.Text  // thumbnail 400×300 para POS
+  notas               String?      @db.Text
+  ativo               Boolean      @default(true)
+  criado_em           DateTime     @default(now())
+  atualizado_em       DateTime     @updatedAt
+
+  estabelecimento     Estabelecimento  @relation(fields: [estabelecimento_id], references: [id])
+  tipo_quarto         TipoQuarto       @relation(fields: [tipo_quarto_id], references: [id])
+  fotos               QuartoFoto[]
+  reservas            Reserva[]
+  checkins            CheckIn[]
+  tarefas_housekeeping TarefaHousekeeping[]
+  ordens_manutencao   OrdemManutencao[]
+  lavandaria_pedidos  LavandariaPedido[]
+
+  @@unique([estabelecimento_id, numero])
+  @@map("quartos")
+}
+
+model QuartoFoto {
+  id          String   @id @default(uuid())
+  quarto_id   String
+  ordem       Int                           // 1 a 4
+  url         String   @db.Text             // 1200×800 WebP
+  url_thumb   String?  @db.Text             // 400×300 WebP
+  legenda     String?  @db.VarChar(100)
+  criado_em   DateTime @default(now())
+
+  quarto      Quarto   @relation(fields: [quarto_id], references: [id], onDelete: Cascade)
+
+  @@unique([quarto_id, ordem])
+  @@map("quarto_fotos")
+}
+
+// =============================================================
+// HOTEL — HÓSPEDES & DOCUMENTOS
+// =============================================================
+
+model Hospede {
+  id                  String    @id @default(uuid())
+  estabelecimento_id  String
+  nome                String    @db.VarChar(200)
+  email               String?   @db.VarChar(200)
+  telefone            String?   @db.VarChar(30)
+  telefone_whatsapp   String?   @db.VarChar(30)
+  nacionalidade       String?   @db.VarChar(100)
+  data_nascimento     DateTime? @db.Date
+  genero              String?   @db.VarChar(20)
+  empresa             String?   @db.VarChar(200)
+  nif                 String?   @db.VarChar(30)
+  morada              String?   @db.Text
+  observacoes         String?   @db.Text
+  total_estadias      Int       @default(0)
+  criado_em           DateTime  @default(now())
+  atualizado_em       DateTime  @updatedAt
+
+  estabelecimento     Estabelecimento  @relation(fields: [estabelecimento_id], references: [id])
+  documentos          DocumentoHospede[]
+  reservas            Reserva[]
+  checkins            CheckIn[]
+
+  @@map("hospedes")
+}
+
+model DocumentoHospede {
+  id              String        @id @default(uuid())
+  hospede_id      String
+  tipo            TipoDocumento
+  numero          String        @db.VarChar(50)
+  pais_emissor    String?       @db.VarChar(100)
+  validade        DateTime?     @db.Date
+  foto_frente_url String?       @db.Text
+  foto_verso_url  String?       @db.Text
+  criado_em       DateTime      @default(now())
+
+  hospede         Hospede       @relation(fields: [hospede_id], references: [id], onDelete: Cascade)
+
+  @@map("documentos_hospedes")
+}
+
+// =============================================================
+// HOTEL — RESERVAS & CHECK-IN / CHECK-OUT
+// =============================================================
+
+model Reserva {
+  id                  String        @id @default(uuid())
+  estabelecimento_id  String
+  hospede_id          String
+  quarto_id           String
+  estado              EstadoReserva @default(pendente)
+  data_entrada        DateTime      @db.Date
+  data_saida          DateTime      @db.Date
+  num_adultos         Int           @default(1)
+  num_criancas        Int           @default(0)
+  preco_diaria        Decimal       @db.Decimal(12, 2)
+  total_previsto      Decimal       @db.Decimal(12, 2)
+  canal_origem        String?       @db.VarChar(50)  // balcao | telefone | whatsapp | email
+  notas_cliente       String?       @db.Text
+  notas_internas      String?       @db.Text
+  telefone_contato    String?       @db.VarChar(30)
+  notificacoes_meta   Json?         @db.Json         // {whatsapp_confirmacao: "2026-06-01T10:00:00Z"}
+  criado_por_id       String
+  criado_em           DateTime      @default(now())
+  atualizado_em       DateTime      @updatedAt
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  hospede             Hospede         @relation(fields: [hospede_id], references: [id])
+  quarto              Quarto          @relation(fields: [quarto_id], references: [id])
+  criado_por          Utilizador      @relation("ReservaCriadaPor", fields: [criado_por_id], references: [id])
+  checkin             CheckIn?
+  consumos            ConsumoQuarto[]
+
+  @@index([estabelecimento_id, data_entrada, data_saida])
+  @@index([estado])
+  @@map("reservas")
+}
+
+model CheckIn {
+  id                   String   @id @default(uuid())
+  estabelecimento_id   String
+  reserva_id           String   @unique
+  hospede_id           String
+  quarto_id            String
+  data_entrada         DateTime
+  data_saida_prevista  DateTime
+  num_adultos          Int      @default(1)
+  num_criancas         Int      @default(0)
+  observacoes          String?  @db.Text
+  feito_por_id         String
+  criado_em            DateTime @default(now())
+
+  reserva              Reserva    @relation(fields: [reserva_id], references: [id])
+  hospede              Hospede    @relation(fields: [hospede_id], references: [id])
+  quarto               Quarto     @relation(fields: [quarto_id], references: [id])
+  feito_por            Utilizador @relation("CheckInPor", fields: [feito_por_id], references: [id])
+  checkout             CheckOut?
+
+  @@map("check_ins")
+}
+
+model CheckOut {
+  id               String   @id @default(uuid())
+  checkin_id       String   @unique
+  data_saida       DateTime
+  total_diarias    Decimal  @db.Decimal(12, 2)
+  total_consumos   Decimal  @db.Decimal(12, 2) @default(0)
+  total_lavandaria Decimal  @db.Decimal(12, 2) @default(0)
+  total_geral      Decimal  @db.Decimal(12, 2)
+  feito_por_id     String
+  criado_em        DateTime @default(now())
+
+  checkin          CheckIn    @relation(fields: [checkin_id], references: [id])
+  feito_por        Utilizador @relation("CheckOutPor", fields: [feito_por_id], references: [id])
+  factura          FacturaHotel?
+
+  @@map("check_outs")
+}
+
+model ConsumoQuarto {
+  id              String   @id @default(uuid())
+  reserva_id      String
+  descricao       String   @db.VarChar(200)
+  quantidade      Int      @default(1)
+  valor_unitario  Decimal  @db.Decimal(12, 2)
+  taxa_iva        Decimal  @db.Decimal(4, 2) @default(14.00)
+  total           Decimal  @db.Decimal(12, 2)
+  origem          String   @db.VarChar(30)  // restaurante | bar | minibar | lavandaria | outro
+  pedido_id       String?                   // referência ao pedido do restaurante/bar
+  criado_em       DateTime @default(now())
+
+  reserva         Reserva  @relation(fields: [reserva_id], references: [id])
+
+  @@map("consumos_quarto")
+}
+
+// =============================================================
+// HOTEL — FACTURAÇÃO
+// IVA desagregado por taxa: 5% (hotel) e 14% (bar/consumos)
+// =============================================================
+
+model FacturaHotel {
+  id                  String              @id @default(uuid())
+  estabelecimento_id  String
+  numero              String              @db.VarChar(30)
+  checkout_id         String?             @unique
+  tipo                TipoDocumentoFiscal @default(factura_recibo)
+  estado              EstadoFatura        @default(emitida)
+  hospede_nome        String              @db.VarChar(200)
+  hospede_nif         String?             @db.VarChar(30)
+  hospede_morada      String?             @db.Text
+  subtotal            Decimal             @db.Decimal(12, 2)
+  iva_5_base          Decimal             @db.Decimal(12, 2) @default(0)
+  iva_5_valor         Decimal             @db.Decimal(12, 2) @default(0)
+  iva_14_base         Decimal             @db.Decimal(12, 2) @default(0)
+  iva_14_valor        Decimal             @db.Decimal(12, 2) @default(0)
+  total               Decimal             @db.Decimal(12, 2)
+  moeda               String              @db.VarChar(10) @default("AOA")
+  taxa_cambio         Decimal             @db.Decimal(10, 4) @default(1.0000)
+  metodo_pagamento    MetodoPagamento?
+  paga_em             DateTime?
+  notas               String?             @db.Text
+  emitida_por_id      String
+  emitida_em          DateTime            @default(now())
+  cancelada_em        DateTime?
+
+  checkout            CheckOut?    @relation(fields: [checkout_id], references: [id])
+  emitida_por         Utilizador   @relation(fields: [emitida_por_id], references: [id])
+  itens               FacturaHotelItem[]
+
+  @@unique([estabelecimento_id, numero])
+  @@map("facturas_hotel")
+}
+
+model FacturaHotelItem {
+  id           String   @id @default(uuid())
+  factura_id   String
+  descricao    String   @db.VarChar(300)
+  quantidade   Decimal  @db.Decimal(10, 3) @default(1)
+  preco_unit   Decimal  @db.Decimal(12, 2)
+  taxa_iva     Decimal  @db.Decimal(4, 2)
+  subtotal     Decimal  @db.Decimal(12, 2)
+  iva_valor    Decimal  @db.Decimal(12, 2)
+  total        Decimal  @db.Decimal(12, 2)
+
+  factura      FacturaHotel @relation(fields: [factura_id], references: [id], onDelete: Cascade)
+
+  @@map("factura_hotel_itens")
+}
+
+// =============================================================
+// RESTAURANTE & BAR — CARDÁPIO
+// visivel_garcom: garçom vê o item mas nunca o preço (ver_precos do utilizador)
+// =============================================================
+
+model CardapioCategoria {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  nome                String   @db.VarChar(100)
+  descricao           String?  @db.Text
+  modulo              String   @db.VarChar(20) @default("restaurante")  // restaurante | bar | takeaway
+  icone               String?  @db.VarChar(50)
+  ordem               Int      @default(0)
+  ativo               Boolean  @default(true)
+
+  estabelecimento     Estabelecimento   @relation(fields: [estabelecimento_id], references: [id])
+  itens               CardapioItem[]
+
+  @@map("cardapio_categorias")
+}
+
+model CardapioItem {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  categoria_id        String
+  nome                String   @db.VarChar(200)
+  descricao           String?  @db.Text
+  preco               Decimal  @db.Decimal(12, 2)
+  taxa_iva            Decimal  @db.Decimal(4, 2) @default(14.00)
+  iva_incluido        Boolean  @default(true)
+  foto_url            String?  @db.Text
+  tempo_preparo_min   Int?
+  visivel_garcom      Boolean  @default(true)   // ocultar item ao garçom se necessário
+  disponivel          Boolean  @default(true)
+  ativo               Boolean  @default(true)
+  ordem               Int      @default(0)
+
+  estabelecimento     Estabelecimento   @relation(fields: [estabelecimento_id], references: [id])
+  categoria           CardapioCategoria @relation(fields: [categoria_id], references: [id])
+  pedido_itens        PedidoItem[]
+
+  @@map("cardapio_itens")
+}
+
+// =============================================================
+// RESTAURANTE & BAR — MESAS
+// =============================================================
+
+model Mesa {
+  id                  String     @id @default(uuid())
+  estabelecimento_id  String
+  numero              String     @db.VarChar(20)
+  capacidade          Int        @default(4)
+  zona                String?    @db.VarChar(50)  // salao | esplanada | vip | bar | terraço
+  estado              EstadoMesa @default(livre)
+  ativo               Boolean    @default(true)
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  pedidos             Pedido[]
+
+  @@unique([estabelecimento_id, numero])
+  @@map("mesas")
+}
+
+// =============================================================
+// RESTAURANTE & BAR — PEDIDOS
+// cobrar_ao_quarto: hóspede escolhe pagar agora ou na saída
+// =============================================================
+
+model Pedido {
+  id                  String       @id @default(uuid())
+  estabelecimento_id  String
+  numero              Int
+  tipo                TipoPedido   @default(mesa)
+  estado              EstadoPedido @default(pendente)
+  modulo              String       @db.VarChar(20) @default("restaurante")  // restaurante | bar
+  mesa_id             String?
+  cobrar_ao_quarto    Boolean      @default(false)
+  reserva_id          String?      // preenchido se cobrar_ao_quarto = true
+  endereco_entrega    String?      @db.Text
+  estafeta_id         String?      // funcionario que faz a entrega (takeaway/delivery)
+  notas               String?      @db.Text
+  criado_por_id       String
+  criado_em           DateTime     @default(now())
+  atualizado_em       DateTime     @updatedAt
+  fechado_em          DateTime?
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  mesa                Mesa?           @relation(fields: [mesa_id], references: [id])
+  criado_por          Utilizador      @relation(fields: [criado_por_id], references: [id])
+  itens               PedidoItem[]
+  kds_eventos         KdsEvento[]
+  factura             FacturaRestaurante?
+
+  @@unique([estabelecimento_id, numero])
+  @@index([estado, modulo])
+  @@map("pedidos")
+}
+
+model PedidoItem {
+  id               String    @id @default(uuid())
+  pedido_id        String
+  cardapio_item_id String
+  quantidade       Int       @default(1)
+  preco_unitario   Decimal   @db.Decimal(12, 2)
+  taxa_iva         Decimal   @db.Decimal(4, 2)
+  subtotal         Decimal   @db.Decimal(12, 2)
+  notas            String?   @db.Text
+  estado           String    @db.VarChar(30) @default("pendente")
+  enviado_kds_em   DateTime?
+  pronto_em        DateTime?
+  entregue_em      DateTime?
+  criado_em        DateTime  @default(now())
+
+  pedido           Pedido       @relation(fields: [pedido_id], references: [id], onDelete: Cascade)
+  cardapio_item    CardapioItem @relation(fields: [cardapio_item_id], references: [id])
+
+  @@map("pedido_itens")
+}
+
+model KdsEvento {
+  id         String   @id @default(uuid())
+  pedido_id  String
+  tipo       String   @db.VarChar(40)  // novo_pedido | item_cancelado | pedido_pronto | pedido_entregue
+  payload    Json?    @db.Json
+  criado_em  DateTime @default(now())
+
+  pedido     Pedido   @relation(fields: [pedido_id], references: [id], onDelete: Cascade)
+
+  @@index([criado_em])
+  @@map("kds_eventos")
+}
+
+// =============================================================
+// RESTAURANTE — FACTURAÇÃO
+// =============================================================
+
+model FacturaRestaurante {
+  id                  String              @id @default(uuid())
+  estabelecimento_id  String
+  numero              String              @db.VarChar(30)
+  pedido_id           String?             @unique
+  tipo                TipoDocumentoFiscal @default(factura_recibo)
+  estado              EstadoFatura        @default(emitida)
+  cliente_nome        String?             @db.VarChar(200)
+  cliente_nif         String?             @db.VarChar(30)
+  subtotal            Decimal             @db.Decimal(12, 2)
+  iva_5_base          Decimal             @db.Decimal(12, 2) @default(0)
+  iva_5_valor         Decimal             @db.Decimal(12, 2) @default(0)
+  iva_14_base         Decimal             @db.Decimal(12, 2) @default(0)
+  iva_14_valor        Decimal             @db.Decimal(12, 2) @default(0)
+  total               Decimal             @db.Decimal(12, 2)
+  moeda               String              @db.VarChar(10) @default("AOA")
+  taxa_cambio         Decimal             @db.Decimal(10, 4) @default(1.0000)
+  metodo_pagamento    MetodoPagamento?
+  paga_em             DateTime?
+  notas               String?             @db.Text
+  emitida_por_id      String
+  emitida_em          DateTime            @default(now())
+  cancelada_em        DateTime?
+
+  pedido              Pedido?    @relation(fields: [pedido_id], references: [id])
+  emitida_por         Utilizador @relation(fields: [emitida_por_id], references: [id])
+  itens               FacturaRestauranteItem[]
+
+  @@unique([estabelecimento_id, numero])
+  @@map("facturas_restaurante")
+}
+
+model FacturaRestauranteItem {
+  id          String   @id @default(uuid())
+  factura_id  String
+  descricao   String   @db.VarChar(300)
+  quantidade  Decimal  @db.Decimal(10, 3) @default(1)
+  preco_unit  Decimal  @db.Decimal(12, 2)
+  taxa_iva    Decimal  @db.Decimal(4, 2)
+  subtotal    Decimal  @db.Decimal(12, 2)
+  iva_valor   Decimal  @db.Decimal(12, 2)
+  total       Decimal  @db.Decimal(12, 2)
+
+  factura     FacturaRestaurante @relation(fields: [factura_id], references: [id], onDelete: Cascade)
+
+  @@map("factura_restaurante_itens")
+}
+
+// =============================================================
+// LAVANDARIA
+// =============================================================
+
+model LavandariaPedido {
+  id                  String           @id @default(uuid())
+  estabelecimento_id  String
+  quarto_id           String
+  estado              EstadoLavandaria @default(recolhida)
+  data_recolha        DateTime         @default(now())
+  data_prevista       DateTime?
+  data_retorno        DateTime?
+  total               Decimal          @db.Decimal(12, 2) @default(0)
+  cobrar_ao_quarto    Boolean          @default(true)
+  observacoes         String?          @db.Text
+  criado_em           DateTime         @default(now())
+  atualizado_em       DateTime         @updatedAt
+
+  estabelecimento     Estabelecimento  @relation(fields: [estabelecimento_id], references: [id])
+  quarto              Quarto           @relation(fields: [quarto_id], references: [id])
+  itens               LavandariaItem[]
+
+  @@map("lavandaria_pedidos")
+}
+
+model LavandariaItem {
+  id           String   @id @default(uuid())
+  pedido_id    String
+  tipo_peca    String   @db.VarChar(100)  // camisa, calca, vestido, toalha...
+  quantidade   Int      @default(1)
+  preco_unit   Decimal  @db.Decimal(12, 2)
+  total        Decimal  @db.Decimal(12, 2)
+  observacoes  String?  @db.VarChar(300)  // mancha, dano, etc.
+
+  pedido       LavandariaPedido @relation(fields: [pedido_id], references: [id], onDelete: Cascade)
+
+  @@map("lavandaria_itens")
+}
+
+// =============================================================
+// HOUSEKEEPING
+// =============================================================
+
+model TarefaHousekeeping {
+  id                  String                   @id @default(uuid())
+  estabelecimento_id  String
+  quarto_id           String
+  tipo                String                   @db.VarChar(50)  // limpeza_diaria | limpeza_saida | inspeccao | reposicao
+  estado              EstadoTarefaHousekeeping @default(pendente)
+  prioridade          Int                      @default(2)       // 1=urgente 2=normal 3=baixa
+  atribuida_a_id      String?
+  verificada_por_id   String?
+  notas               String?                  @db.Text
+  foto_antes_url      String?                  @db.Text
+  foto_depois_url     String?                  @db.Text
+  data_prevista       DateTime?
+  iniciada_em         DateTime?
+  concluida_em        DateTime?
+  verificada_em       DateTime?
+  criado_em           DateTime                 @default(now())
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  quarto              Quarto          @relation(fields: [quarto_id], references: [id])
+  atribuida_a         Utilizador?     @relation("TarefaAtribuida", fields: [atribuida_a_id], references: [id])
+  verificada_por      Utilizador?     @relation("TarefaVerificada", fields: [verificada_por_id], references: [id])
+
+  @@index([estado, prioridade])
+  @@map("tarefas_housekeeping")
+}
+
+// =============================================================
+// MANUTENÇÃO
+// Acessível via telemóvel Android (PWA)
+// =============================================================
+
+model OrdemManutencao {
+  id                  String                @id @default(uuid())
+  estabelecimento_id  String
+  quarto_id           String?
+  titulo              String                @db.VarChar(200)
+  descricao           String                @db.Text
+  estado              EstadoOrdemManutencao @default(pendente)
+  prioridade          Int                   @default(2)
+  atribuida_a_id      String?
+  foto_problema_url   String?               @db.Text
+  foto_resolucao_url  String?               @db.Text
+  custo_estimado      Decimal?              @db.Decimal(12, 2)
+  custo_real          Decimal?              @db.Decimal(12, 2)
+  iniciada_em         DateTime?
+  concluida_em        DateTime?
+  criado_em           DateTime              @default(now())
+  atualizado_em       DateTime              @updatedAt
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  quarto              Quarto?         @relation(fields: [quarto_id], references: [id])
+  atribuida_a         Utilizador?     @relation(fields: [atribuida_a_id], references: [id])
+
+  @@index([estado])
+  @@map("ordens_manutencao")
+}
+
+// =============================================================
+// STOCK
+// =============================================================
+
+model Fornecedor {
+  id                   String   @id @default(uuid())
+  estabelecimento_id   String
+  nome                 String   @db.VarChar(200)
+  nif                  String?  @db.VarChar(30)
+  telefone             String?  @db.VarChar(30)
+  email                String?  @db.VarChar(200)
+  morada               String?  @db.Text
+  condicoes_pagamento  String?  @db.VarChar(100)
+  ativo                Boolean  @default(true)
+  criado_em            DateTime @default(now())
+
+  estabelecimento      Estabelecimento  @relation(fields: [estabelecimento_id], references: [id])
+  produtos             ProdutoStock[]
+  ordens_compra        OrdemCompra[]
+  fin_despesas         FinanceiroDespesa[]
+
+  @@map("fornecedores")
+}
+
+model CategoriaStock {
+  id       String  @id @default(uuid())
+  nome     String  @db.VarChar(100)
+  pai_id   String?
+
+  pai      CategoriaStock?  @relation("CategoriaHierarquia", fields: [pai_id], references: [id])
+  filhas   CategoriaStock[] @relation("CategoriaHierarquia")
+  produtos ProdutoStock[]
+
+  @@map("categorias_stock")
+}
+
+model ProdutoStock {
+  id                  String         @id @default(uuid())
+  estabelecimento_id  String
+  categoria_id        String?
+  fornecedor_id       String?
+  nome                String         @db.VarChar(200)
+  referencia          String?        @db.VarChar(50)
+  unidade             String         @db.VarChar(20)  // un, kg, lt, cx, pacote...
+  stock_atual         Decimal        @db.Decimal(10, 3) @default(0)
+  stock_minimo        Decimal        @db.Decimal(10, 3) @default(0)
+  stock_maximo        Decimal?       @db.Decimal(10, 3)
+  preco_custo         Decimal?       @db.Decimal(12, 2)
+  ativo               Boolean        @default(true)
+  criado_em           DateTime       @default(now())
+  atualizado_em       DateTime       @updatedAt
+
+  estabelecimento     Estabelecimento  @relation(fields: [estabelecimento_id], references: [id])
+  categoria           CategoriaStock?  @relation(fields: [categoria_id], references: [id])
+  fornecedor          Fornecedor?      @relation(fields: [fornecedor_id], references: [id])
+  movimentos          MovimentoStock[]
+  ordem_itens         OrdemCompraItem[]
+
+  @@map("produtos_stock")
+}
+
+model MovimentoStock {
+  id              String             @id @default(uuid())
+  produto_id      String
+  tipo            TipoMovimentoStock
+  quantidade      Decimal            @db.Decimal(10, 3)
+  preco_unitario  Decimal?           @db.Decimal(12, 2)
+  referencia      String?            @db.VarChar(100)
+  motivo          String?            @db.Text
+  criado_em       DateTime           @default(now())
+
+  produto         ProdutoStock @relation(fields: [produto_id], references: [id])
+
+  @@index([produto_id, criado_em])
+  @@map("movimentos_stock")
+}
+
+model OrdemCompra {
+  id                  String            @id @default(uuid())
+  estabelecimento_id  String
+  fornecedor_id       String
+  numero              String            @db.VarChar(30)
+  estado              EstadoOrdemCompra @default(rascunho)
+  total_previsto      Decimal           @db.Decimal(12, 2)
+  total_recebido      Decimal           @db.Decimal(12, 2) @default(0)
+  data_prevista       DateTime?         @db.Date
+  data_recepcao       DateTime?
+  notas               String?           @db.Text
+  criado_em           DateTime          @default(now())
+  atualizado_em       DateTime          @updatedAt
+
+  fornecedor          Fornecedor        @relation(fields: [fornecedor_id], references: [id])
+  itens               OrdemCompraItem[]
+
+  @@map("ordens_compra")
+}
+
+model OrdemCompraItem {
+  id              String       @id @default(uuid())
+  ordem_id        String
+  produto_id      String
+  quantidade      Decimal      @db.Decimal(10, 3)
+  preco_unitario  Decimal      @db.Decimal(12, 2)
+  qtd_recebida    Decimal      @db.Decimal(10, 3) @default(0)
+
+  ordem           OrdemCompra  @relation(fields: [ordem_id], references: [id], onDelete: Cascade)
+  produto         ProdutoStock @relation(fields: [produto_id], references: [id])
+
+  @@map("ordem_compra_itens")
+}
+
+// =============================================================
+// RH — RECURSOS HUMANOS
+// =============================================================
+
+model Departamento {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  nome                String   @db.VarChar(100)
+  ativo               Boolean  @default(true)
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  cargos              Cargo[]
+  funcionarios        Funcionario[]
+
+  @@map("departamentos")
+}
+
+model Cargo {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  departamento_id     String
+  nome                String   @db.VarChar(100)
+  salario_base        Decimal  @db.Decimal(12, 2)
+  ativo               Boolean  @default(true)
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  departamento        Departamento    @relation(fields: [departamento_id], references: [id])
+  funcionarios        Funcionario[]
+
+  @@map("cargos")
+}
+
+model Funcionario {
+  id                  String    @id @default(uuid())
+  estabelecimento_id  String
+  departamento_id     String?
+  cargo_id            String?
+  nome                String    @db.VarChar(200)
+  bi                  String?   @db.VarChar(30)
+  telefone            String?   @db.VarChar(30)
+  email               String?   @db.VarChar(200)
+  data_admissao       DateTime  @db.Date
+  data_saida          DateTime? @db.Date
+  salario             Decimal   @db.Decimal(12, 2)
+  banco               String?   @db.VarChar(100)
+  iban                String?   @db.VarChar(50)
+  foto_url            String?   @db.Text
+  ativo               Boolean   @default(true)
+  criado_em           DateTime  @default(now())
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  departamento        Departamento?   @relation(fields: [departamento_id], references: [id])
+  cargo               Cargo?          @relation(fields: [cargo_id], references: [id])
+  registos_ponto      RegistoPonto[]
+  adiantamentos       Adiantamento[]
+  folhas_pagamento    FolhaPagamento[]
+  salario_pagamentos  SalarioPagamento[]
+
+  @@map("funcionarios")
+}
+
+model RegistoPonto {
+  id              String    @id @default(uuid())
+  funcionario_id  String
+  data            DateTime  @db.Date
+  hora_entrada    DateTime
+  hora_saida      DateTime?
+  horas_normais   Decimal?  @db.Decimal(5, 2)
+  horas_extra     Decimal?  @db.Decimal(5, 2)
+  observacoes     String?   @db.VarChar(200)
+  registado_por   String?
+
+  funcionario     Funcionario @relation(fields: [funcionario_id], references: [id])
+  registado       Utilizador? @relation(fields: [registado_por], references: [id])
+
+  @@unique([funcionario_id, data])
+  @@map("registos_ponto")
+}
+
+model Adiantamento {
+  id              String   @id @default(uuid())
+  funcionario_id  String
+  valor           Decimal  @db.Decimal(12, 2)
+  motivo          String?  @db.Text
+  data            DateTime @db.Date
+  estado          String   @db.VarChar(20) @default("pendente")  // pendente | descontado | cancelado
+  aprovado_por_id String?
+  criado_em       DateTime @default(now())
+
+  funcionario     Funcionario @relation(fields: [funcionario_id], references: [id])
+  aprovado_por    Utilizador? @relation(fields: [aprovado_por_id], references: [id])
+
+  @@map("adiantamentos")
+}
+
+model FolhaPagamento {
+  id                   String   @id @default(uuid())
+  funcionario_id       String
+  mes                  String   @db.VarChar(7)   // YYYY-MM
+  salario_base         Decimal  @db.Decimal(12, 2)
+  subsidio_refeicao    Decimal  @db.Decimal(12, 2) @default(0)
+  subsidio_transporte  Decimal  @db.Decimal(12, 2) @default(0)
+  horas_extra_valor    Decimal  @db.Decimal(12, 2) @default(0)
+  adiantamentos        Decimal  @db.Decimal(12, 2) @default(0)
+  inss_trabalhador     Decimal  @db.Decimal(12, 2) @default(0)
+  inss_patronal        Decimal  @db.Decimal(12, 2) @default(0)
+  irt                  Decimal  @db.Decimal(12, 2) @default(0)
+  outros_descontos     Decimal  @db.Decimal(12, 2) @default(0)
+  liquido              Decimal  @db.Decimal(12, 2)
+  estado               String   @db.VarChar(20) @default("rascunho")  // rascunho | aprovada | paga
+  criado_em            DateTime @default(now())
+
+  funcionario          Funcionario       @relation(fields: [funcionario_id], references: [id])
+  pagamento            SalarioPagamento?
+
+  @@unique([funcionario_id, mes])
+  @@map("folha_pagamento")
+}
+
+model SalarioPagamento {
+  id              String          @id @default(uuid())
+  folha_id        String          @unique
+  funcionario_id  String
+  valor_pago      Decimal         @db.Decimal(12, 2)
+  metodo          MetodoPagamento
+  data_pagamento  DateTime        @db.Date
+  referencia      String?         @db.VarChar(100)
+  processado_por  String
+
+  folha           FolhaPagamento @relation(fields: [folha_id], references: [id])
+  funcionario     Funcionario    @relation(fields: [funcionario_id], references: [id])
+
+  @@map("salario_pagamentos")
+}
+
+// =============================================================
+// CAIXAS
+// =============================================================
+
+model Caixa {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  nome                String   @db.VarChar(100)
+  responsavel_id      String?
+  saldo_abertura      Decimal  @db.Decimal(12, 2) @default(0)
+  saldo_atual         Decimal  @db.Decimal(12, 2) @default(0)
+  aberta              Boolean  @default(false)
+  aberta_em           DateTime?
+  fechada_em          DateTime?
+  ativo               Boolean  @default(true)
+
+  estabelecimento     Estabelecimento  @relation(fields: [estabelecimento_id], references: [id])
+  movimentos          MovimentoCaixa[]
+  fechamentos         FechamentoCaixa[]
+
+  @@map("caixas")
+}
+
+model MovimentoCaixa {
+  id          String   @id @default(uuid())
+  caixa_id    String
+  tipo        String   @db.VarChar(20)   // entrada | saida | sangria | suprimento
+  valor       Decimal  @db.Decimal(12, 2)
+  descricao   String   @db.VarChar(200)
+  referencia  String?  @db.VarChar(100)
+  criado_em   DateTime @default(now())
+
+  caixa       Caixa    @relation(fields: [caixa_id], references: [id])
+
+  @@map("movimentos_caixa")
+}
+
+model FechamentoCaixa {
+  id                   String   @id @default(uuid())
+  caixa_id             String
+  saldo_esperado       Decimal  @db.Decimal(12, 2)
+  saldo_contado        Decimal  @db.Decimal(12, 2)
+  diferenca            Decimal  @db.Decimal(12, 2)
+  total_dinheiro       Decimal  @db.Decimal(12, 2) @default(0)
+  total_multicaixa     Decimal  @db.Decimal(12, 2) @default(0)
+  total_tpa            Decimal  @db.Decimal(12, 2) @default(0)
+  total_transferencia  Decimal  @db.Decimal(12, 2) @default(0)
+  observacoes          String?  @db.Text
+  fechado_por          String
+  criado_em            DateTime @default(now())
+
+  caixa                Caixa    @relation(fields: [caixa_id], references: [id])
+
+  @@map("fechamentos_caixa")
+}
+
+// =============================================================
+// FINANCEIRO
+// =============================================================
+
+model FinanceiroPlanoConta {
+  id                  String         @id @default(uuid())
+  estabelecimento_id  String
+  conta_pai_id        String?
+  codigo              String         @db.VarChar(20)   // ex: 6.1.1
+  nome                String         @db.VarChar(200)
+  tipo                TipoContaPlano
+  natureza            NaturezaConta?
+  ativo               Boolean        @default(true)
+
+  estabelecimento     Estabelecimento       @relation(fields: [estabelecimento_id], references: [id])
+  conta_pai           FinanceiroPlanoConta?  @relation("ContaHierarquia", fields: [conta_pai_id], references: [id])
+  contas_filhas       FinanceiroPlanoConta[] @relation("ContaHierarquia")
+  despesas            FinanceiroDespesa[]
+  outras_receitas     FinanceiroOutraReceita[]
+  orcamentos          FinanceiroOrcamento[]
+
+  @@unique([estabelecimento_id, codigo])
+  @@map("financeiro_plano_contas")
+}
+
+model FinanceiroCentroCusto {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  codigo              String   @db.VarChar(20)   // ex: CC-HOT, CC-REST, CC-ADM
+  nome                String   @db.VarChar(100)
+  descricao           String?  @db.Text
+  ativo               Boolean  @default(true)
+
+  estabelecimento     Estabelecimento  @relation(fields: [estabelecimento_id], references: [id])
+  despesas            FinanceiroDespesa[]
+  outras_receitas     FinanceiroOutraReceita[]
+  orcamentos          FinanceiroOrcamento[]
+
+  @@unique([estabelecimento_id, codigo])
+  @@map("financeiro_centros_custo")
+}
+
+model FinanceiroContaBancaria {
+  id                  String            @id @default(uuid())
+  estabelecimento_id  String
+  banco               String            @db.VarChar(100)
+  agencia             String?           @db.VarChar(50)
+  numero_conta        String            @db.VarChar(100)
+  iban                String?           @db.VarChar(50)
+  tipo                TipoContaBancaria @default(corrente)
+  saldo_atual         Decimal           @db.Decimal(12, 2) @default(0)
+  moeda               String            @db.VarChar(10) @default("AOA")
+  ativo               Boolean           @default(true)
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  despesas            FinanceiroDespesa[]
+  outras_receitas     FinanceiroOutraReceita[]
+  transferencias_saida  FinanceiroTransferencia[] @relation("ContaOrigem")
+  transferencias_entrada FinanceiroTransferencia[] @relation("ContaDestino")
+
+  @@map("financeiro_contas_bancarias")
+}
+
+model FinanceiroDespesa {
+  id                  String        @id @default(uuid())
+  estabelecimento_id  String
+  conta_id            String
+  centro_custo_id     String?
+  fornecedor_id       String?
+  conta_bancaria_id   String?
+  descricao           String        @db.Text
+  valor               Decimal       @db.Decimal(12, 2)
+  data_despesa        DateTime      @db.Date
+  data_vencimento     DateTime?     @db.Date
+  data_pagamento      DateTime?     @db.Date  // null = ainda não pago
+  estado              EstadoDespesa @default(pendente)
+  metodo_pagamento    MetodoPagamento?
+  numero_documento    String?       @db.VarChar(50)   // nº factura do fornecedor
+  recorrente          Boolean       @default(false)
+  periodicidade       String?       @db.VarChar(20)   // mensal | trimestral | anual
+  anexo_url           String?       @db.Text           // foto do recibo
+  notas               String?       @db.Text
+  criado_por_id       String
+  aprovado_por_id     String?
+  criado_em           DateTime      @default(now())
+  atualizado_em       DateTime      @updatedAt
+
+  estabelecimento     Estabelecimento         @relation(fields: [estabelecimento_id], references: [id])
+  conta               FinanceiroPlanoConta    @relation(fields: [conta_id], references: [id])
+  centro_custo        FinanceiroCentroCusto?  @relation(fields: [centro_custo_id], references: [id])
+  fornecedor          Fornecedor?             @relation(fields: [fornecedor_id], references: [id])
+  conta_bancaria      FinanceiroContaBancaria? @relation(fields: [conta_bancaria_id], references: [id])
+  criado_por          Utilizador              @relation("DespesaCriadaPor", fields: [criado_por_id], references: [id])
+  aprovado_por        Utilizador?             @relation("DespesaAprovadaPor", fields: [aprovado_por_id], references: [id])
+
+  @@index([estabelecimento_id, data_despesa])
+  @@index([estado, data_vencimento])
+  @@map("financeiro_despesas")
+}
+
+model FinanceiroOutraReceita {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  conta_id            String
+  centro_custo_id     String?
+  conta_bancaria_id   String?
+  descricao           String   @db.Text
+  valor               Decimal  @db.Decimal(12, 2)
+  data_receita        DateTime @db.Date
+  fonte               String?  @db.VarChar(50)  // evento | aluguel_sala | reembolso | juro | patrocinio | venda_ativo
+  numero_documento    String?  @db.VarChar(50)
+  anexo_url           String?  @db.Text
+  criado_por_id       String
+  criado_em           DateTime @default(now())
+
+  estabelecimento     Estabelecimento         @relation(fields: [estabelecimento_id], references: [id])
+  conta               FinanceiroPlanoConta    @relation(fields: [conta_id], references: [id])
+  centro_custo        FinanceiroCentroCusto?  @relation(fields: [centro_custo_id], references: [id])
+  conta_bancaria      FinanceiroContaBancaria? @relation(fields: [conta_bancaria_id], references: [id])
+
+  @@map("financeiro_outras_receitas")
+}
+
+model FinanceiroOrcamento {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  conta_id            String
+  centro_custo_id     String?
+  periodo             String   @db.VarChar(7)   // YYYY-MM
+  valor_orcado        Decimal  @db.Decimal(12, 2)
+  valor_realizado     Decimal  @db.Decimal(12, 2) @default(0)
+
+  estabelecimento     Estabelecimento        @relation(fields: [estabelecimento_id], references: [id])
+  conta               FinanceiroPlanoConta   @relation(fields: [conta_id], references: [id])
+  centro_custo        FinanceiroCentroCusto? @relation(fields: [centro_custo_id], references: [id])
+
+  @@unique([conta_id, centro_custo_id, periodo])
+  @@map("financeiro_orcamentos")
+}
+
+model FinanceiroTransferencia {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  conta_origem_id     String
+  conta_destino_id    String
+  valor               Decimal  @db.Decimal(12, 2)
+  descricao           String?  @db.Text
+  data_transferencia  DateTime @db.Date
+  referencia          String?  @db.VarChar(100)
+  realizado_por_id    String
+  criado_em           DateTime @default(now())
+
+  estabelecimento     Estabelecimento         @relation(fields: [estabelecimento_id], references: [id])
+  conta_origem        FinanceiroContaBancaria  @relation("ContaOrigem", fields: [conta_origem_id], references: [id])
+  conta_destino       FinanceiroContaBancaria  @relation("ContaDestino", fields: [conta_destino_id], references: [id])
+  realizado_por       Utilizador               @relation(fields: [realizado_por_id], references: [id])
+
+  @@map("financeiro_transferencias")
+}
+
+// =============================================================
+// NOTIFICAÇÕES (WhatsApp Business + SMS)
+// =============================================================
+
+model NotificacaoLog {
+  id                  String            @id @default(uuid())
+  estabelecimento_id  String
+  tipo                TipoNotificacao
+  destinatario        String            @db.VarChar(200)
+  assunto             String?           @db.VarChar(200)
+  mensagem            String            @db.Text
+  estado              EstadoNotificacao @default(pendente)
+  referencia_tipo     String?           @db.VarChar(50)  // reserva | checkin | factura
+  referencia_id       String?
+  erro                String?           @db.Text
+  tentativas          Int               @default(0)
+  enviado_em          DateTime?
+  criado_em           DateTime          @default(now())
+
+  estabelecimento     Estabelecimento   @relation(fields: [estabelecimento_id], references: [id])
+
+  @@index([estado, tentativas])
+  @@map("notificacoes_log")
+}
+
+// =============================================================
+// SINCRONIZAÇÃO OFFLINE → CENTRAL
+// Fila persistente para cada unidade (Luanda, Huambo, Huíla)
+// =============================================================
+
+model SyncQueue {
+  id                  String         @id @default(uuid())
+  estabelecimento_id  String
+  tabela              String         @db.VarChar(100)
+  operacao            TipoEventoSync
+  registro_id         String
+  payload             Json           @db.Json
+  tentativas          Int            @default(0)
+  enviado             Boolean        @default(false)
+  erro                String?        @db.Text
+  criado_em           DateTime       @default(now())
+  enviado_em          DateTime?
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+
+  @@index([enviado, tentativas])
+  @@index([estabelecimento_id, criado_em])
+  @@map("sync_queue")
+}
+
+// =============================================================
+// AUDITORIA
+// Registo imutável de todas as operações críticas
+// =============================================================
+
+model AuditLog {
+  id                  String   @id @default(uuid())
+  estabelecimento_id  String
+  utilizador_id       String?
+  tabela              String   @db.VarChar(100)
+  operacao            String   @db.VarChar(20)  // INSERT | UPDATE | DELETE
+  registro_id         String
+  dados_antes         Json?    @db.Json
+  dados_depois        Json?    @db.Json
+  ip                  String?  @db.VarChar(50)
+  criado_em           DateTime @default(now())
+
+  estabelecimento     Estabelecimento @relation(fields: [estabelecimento_id], references: [id])
+  utilizador          Utilizador?     @relation(fields: [utilizador_id], references: [id])
+
+  @@index([tabela, registro_id])
+  @@index([utilizador_id])
+  @@index([criado_em])
+  @@map("audit_log")
+}
