@@ -18,6 +18,7 @@ import { reservasRoutes } from './modules/hotel/reservas/reservas.routes.js'
 import { hospedesRoutes } from './modules/hotel/hospedes/hospedes.routes.js'
 import { checkinRoutes } from './modules/hotel/checkin/checkin.routes.js'
 import { facturasHotelRoutes } from './modules/hotel/facturas/facturas.routes.js'
+import { dashboardRoutes } from './modules/hotel/dashboard/dashboard.routes.js'
 import { pedidosRoutes } from './modules/restaurante/pedidos/pedidos.routes.js'
 import { mesasRoutes } from './modules/restaurante/mesas/mesas.routes.js'
 import { cardapioRoutes } from './modules/restaurante/cardapio/cardapio.routes.js'
@@ -75,6 +76,7 @@ export async function buildApp() {
     await api.register(hospedesRoutes,      { prefix: '/hotel/hospedes' })
     await api.register(checkinRoutes,       { prefix: '/hotel/checkin' })
     await api.register(facturasHotelRoutes, { prefix: '/hotel/facturas' })
+    await api.register(dashboardRoutes,     { prefix: '/hotel' })
 
     // Restaurante & Bar
     await api.register(pedidosRoutes,  { prefix: '/restaurante/pedidos' })

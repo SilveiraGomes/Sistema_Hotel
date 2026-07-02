@@ -1,0 +1,31 @@
+/**
+ * CSS base do KDS
+ *
+ * O KDS usa Tailwind para estilos, mas com tema escuro por omissão —
+ * o ambiente de cozinha tem pouca luz e ecrãs frequentemente vistos
+ * à distância. Fonte grande, contraste alto.
+ */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    /* Evita selecção de texto acidental num ecrã de toque */
+    user-select: none;
+  }
+
+  html, body, #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    /* Fundo escuro — reduz fadiga visual em ambiente de cozinha */
+    background-color: #111827; /* gray-900 */
+    color: #f9fafb;            /* gray-50 */
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    /* Fonte maior — ecrã visto à distância de ~1 metro */
+    font-size: 18px;
+  }
+}

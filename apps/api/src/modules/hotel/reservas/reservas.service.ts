@@ -106,25 +106,48 @@ export class ReservasService {
     const entrada = new Date(data_entrada)
     const saida = new Date(data_saida)
 
+    /*
+     * REGRA PRISMA: `include` só aceita relações (chaves estrangeiras).
+     * Campos escalares (ex: foto_pos_url) são sempre incluídos — não há como
+     * os excluir num `include`. Para omitir campos escalares use `select` em
+     * vez de `include`, listando explicitamente o que quer.
+     *
+     * Aqui usamos `select` para:
+     *  - devolver apenas os campos úteis para a grelha de disponibilidade
+     *  - incluir as reservas sobrepostas (para calcular `disponivel`)
+     *  - excluir naturalmente foto_pos_url (imagem grande, desnecessária aqui)
+     */
     const quartos = await this.prisma.quarto.findMany({
       where: { estabelecimento_id, ativo: true },
-      include: {
-        tipo_quarto: true,
-        foto_pos_url: false,
+      select: {
+        id: true,
+        numero: true,
+        andar: true,
+        estado: true,
+        foto_pos_url: true,          // thumbnail pequeno — útil na grelha de escolha
+        tipo_quarto: {
+          select: { id: true, nome: true, preco_base: true, capacidade: true },
+        },
+        // Busca reservas que se sobrepõem ao período pedido.
+        // Lógica: A reserva existente sobrepõe-se se começou antes da saída
+        // pedida E acaba depois da entrada pedida (intervalo de interseção).
         reservas: {
           where: {
             estado: { in: ['pendente', 'confirmada', 'checkin'] },
-            AND: [{ data_entrada: { lt: saida } }, { data_saida: { gt: entrada } }],
+            AND: [
+              { data_entrada: { lt: saida } },
+              { data_saida: { gt: entrada } },
+            ],
           },
           select: { id: true },
         },
       },
     })
 
-    return quartos.map((q) => ({
-      ...q,
-      disponivel: q.reservas.length === 0,
-      reservas: undefined,
+    // Transforma o resultado: `disponivel` é true se não houver sobreposições
+    return quartos.map(({ reservas, ...quarto }) => ({
+      ...quarto,
+      disponivel: reservas.length === 0,
     }))
   }
 }

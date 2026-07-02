@@ -1,0 +1,34 @@
+{
+  "name": "@kilsystem/database",
+  "version": "0.1.0",
+  "private": true,
+
+  /*
+   * Este pacote não exporta código TypeScript — só contém os schemas Prisma
+   * e os scripts de migração. O cliente Prisma gerado fica em node_modules
+   * e é importado directamente: import { PrismaClient } from '@prisma/client'
+   *
+   * Scripts disponíveis:
+   *  migrate:dev  → cria/aplica migrações em desenvolvimento (PostgreSQL)
+   *  migrate:prod → aplica migrações em produção sem perguntar confirmação
+   *  studio       → abre o Prisma Studio (GUI de base de dados)
+   *  generate     → regera o cliente TypeScript após mudar o schema
+   *  seed         → popula a base de dados com dados iniciais
+   */
+  "scripts": {
+    "migrate:dev":  "prisma migrate dev --schema=prisma/schema.prisma",
+    "migrate:prod": "prisma migrate deploy --schema=prisma/schema.prisma",
+    "studio":       "prisma studio --schema=prisma/schema.prisma",
+    "generate":     "prisma generate --schema=prisma/schema.prisma",
+    "seed":         "tsx prisma/seed.ts"
+  },
+
+  "dependencies": {
+    "@prisma/client": "^5.0.0"
+  },
+
+  "devDependencies": {
+    "prisma": "^5.0.0",
+    "tsx":    "^4.0.0"
+  }
+}

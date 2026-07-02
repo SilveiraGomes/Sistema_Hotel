@@ -1,0 +1,22 @@
+{
+  // Configuração TypeScript do POS — herda as regras base do monorepo
+  // mas adiciona opções específicas do Electron (3 ambientes diferentes)
+  "extends": "../../tsconfig.base.json",
+
+  "compilerOptions": {
+    // O electron-vite gera um tsconfig por ambiente (main/preload/renderer)
+    // internamente — aqui definimos as opções comuns a todos
+    "outDir": "dist-electron",
+    "jsx": "react-jsx",
+
+    // Electron main corre em Node; renderer corre no browser Chromium
+    // "lib" inclui ambos para que o TypeScript não reclame de APIs do DOM
+    // nem de APIs do Node
+    "lib": ["ES2022", "DOM"]
+  },
+
+  "include": [
+    "src/**/*",
+    "electron.vite.config.ts"
+  ]
+}

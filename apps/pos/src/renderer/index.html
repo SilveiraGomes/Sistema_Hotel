@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="pt">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      CSP do POS — mais restritiva que a web normal:
+      - Sem 'unsafe-eval': não permite eval() (segurança Electron)
+      - connect-src: só API local (127.0.0.1 / localhost)
+      - img-src data: permite thumbnails dos itens do cardápio em base64
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:* ws://localhost:*; img-src 'self' data: http://localhost:*;"
+    />
+    <title>KilSystem POS</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>
